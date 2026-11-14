@@ -1,3 +1,4 @@
+import { authenticatedFetch } from "./auth.mjs";
 const resourceUrl = (path) => `/workspace/${path.split("/").map(encodeURIComponent).join("/")}`;
 const imagePattern = /\.(png|jpe?g|webp|gif|svg|avif|bmp|ico)$/i;
 
@@ -8,7 +9,7 @@ export function initWorkspaceBrowser({ onLayoutChange = () => {} } = {}) {
   let currentPath = "", selected = null, sourceMode = false, listRequest = 0, previewRequest = 0;
 
   async function json(url) {
-    const response = await fetch(url, { cache: "no-store" });
+    const response = await authenticatedFetch(url, { cache: "no-store" });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "Unable to load workspace.");
     return data;

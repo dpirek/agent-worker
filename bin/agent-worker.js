@@ -39,8 +39,6 @@ async function main(argv = process.argv.slice(2)) {
 
   const instance = readWorkerConfig({ filePath: values.config, serviceName: values.service });
   const env = instance.env;
-  if (!String(env.AI_HARNESS_OFFICE_URL || "").trim()) throw new Error("AI_HARNESS_OFFICE_URL is required in the selected worker configuration.");
-  if (!String(env.AI_HARNESS_WORKER_TOKEN || "").trim()) throw new Error("AI_HARNESS_WORKER_TOKEN is required in the selected worker configuration.");
 
   process.chdir(instance.directory);
   await ensureWorkerWorkspace(env);

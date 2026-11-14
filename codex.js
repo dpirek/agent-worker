@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { killProcessTree, executionEnvironment } from "./lib/process-control.js";
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -90,7 +91,7 @@ function createCodexRunner({
     const outputDirectory = await fsp.mkdtemp(path.join(os.tmpdir(), "agent-worker-codex-"));
     const outputPath = path.join(outputDirectory, "last-message.md");
     const args = codexArguments({ env, workspace, outputPath });
-    const taskEnv = { ...env };
+    const taskEnv = executionEnvironment(env);
     const secrets = [];
     officeMcpServers.forEach((server, index) => {
       const variable = `AGENT_WORKER_TASK_MCP_${index}`;
@@ -109,25 +110,29 @@ function createCodexRunner({
           cwd: workspace,
           env: taskEnv,
           shell: false,
+          detached: process.platform !== "win32",
           stdio: ["pipe", "pipe", "pipe"],
         });
         let settled = false;
+        let killTimer;
         const finish = (callback, value) => {
           if (settled) return;
           settled = true;
+          clearTimeout(killTimer);
           signal?.removeEventListener("abort", abort);
           callback(value);
         };
         const abort = () => {
-          child.kill("SIGTERM");
-          const timer = setTimeout(() => child.kill("SIGKILL"), 5_000);
-          timer.unref?.();
+          killProcessTree(child, "SIGTERM");
+          killTimer = setTimeout(() => killProcessTree(child, "SIGKILL"), 5_000);
+          killTimer.unref?.();
         };
         signal?.addEventListener("abort", abort, { once: true });
+        if (signal?.aborted) abort();
         child.stdout.on("data", (chunk) => { stdout = appendBounded(stdout, chunk, diagnosticLimit); });
         child.stderr.on("data", (chunk) => { stderr = appendBounded(stderr, chunk, diagnosticLimit); });
         child.once("error", (error) => finish(reject, error));
-        child.once("close", (code, processSignal) => finish(resolve, { code, processSignal }));
+        child.once("close", (code, processSignal) => { if (signal?.aborted && child.pid) killProcessTree(child, "SIGKILL"); finish(resolve, { code, processSignal }); });
         child.stdin.on("error", () => {});
         child.stdin.end(officeMcpServers.length
           ? `${OFFICE_MCP_INSTRUCTIONS}\nOffice HTTP origin: ${officeHttpOrigin}\n\n${String(prompt)}`
@@ -175,9 +180,7 @@ function loadCodexWorkerEnvironment(filePath, baseEnv = process.env) {
   if (fs.existsSync(filePath)) {
     fileEnv = parseEnv(fs.readFileSync(filePath, "utf8"));
   }
-  // The adapter may be launched from a terminal that still has credentials for
-  // another Office exported. Treat this project's .env as authoritative so it
-  // registers exactly like the workers configured from the same file.
+  // Keep the configured service identity and credentials authoritative.
   return codexWorkerEnvironment({ ...baseEnv, ...fileEnv });
 }
 
@@ -187,8 +190,6 @@ async function main({
   input = process.stdin,
   output = process.stdout,
 } = {}) {
-  if (!String(env.AI_HARNESS_OFFICE_URL || "").trim()) throw new Error("AI_HARNESS_OFFICE_URL is required.");
-  if (!String(env.AI_HARNESS_WORKER_TOKEN || "").trim()) throw new Error("AI_HARNESS_WORKER_TOKEN is required.");
   const port = Number(env.PORT || 3000);
   if (!Number.isSafeInteger(port) || port < 0 || port > 65_535) {
     throw new Error("PORT must be an integer between 0 and 65535.");

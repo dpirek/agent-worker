@@ -74,5 +74,5 @@ test('test lab runs isolated configurations, returns files and activity, and sup
   const stopped=await (await post({prompt:'stop',envConfig:''})).json();
   await wait(stopped.taskId,false);
   assert.equal((await post({taskId:stopped.taskId},'/api/test/cancel')).status,200);
-  assert.equal((await wait(stopped.taskId)).state,'failed');
+  assert.equal((await wait(stopped.taskId)).state,'canceled');
 });

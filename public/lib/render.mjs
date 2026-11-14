@@ -1,6 +1,7 @@
 import { escapeHtml, formatTime } from "./format.mjs";
 
 function officeHeaderStatus(orchestration = {}) {
+  if (orchestration.transport === "A2A 1.0") return { className: "dot ok", text: "A2A service listening" };
   if (orchestration.status === "connected") {
     return { className: "dot ok", text: "Connected to office" };
   }
@@ -17,6 +18,7 @@ function officeHeaderStatus(orchestration = {}) {
 }
 
 function officeMcpHeaderStatus(mcp = {}) {
+  if (mcp.status === "not_required") return { className: "dot", text: "Local tools", detail: "A2A inputs and artifacts; Office MCP is not required." };
   if (mcp.status === "verified") return { className: "dot ok", text: "MCP verified",
     detail: `Office MCP connectivity test passed: initialization, ${mcp.connectivity?.toolCount || 0} tools discovered, and project context read. Task access is verified separately on assignment.` };
   if (mcp.status === "connected") return { className: "dot ok", text: "MCP connected",

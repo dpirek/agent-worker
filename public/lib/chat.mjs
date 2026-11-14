@@ -1,3 +1,4 @@
+import { authenticatedFetch } from "./auth.mjs";
 import { renderMarkdown } from "./markdown.mjs";
 
 export function initChat() {
@@ -44,7 +45,7 @@ export function initChat() {
     older.disabled = olderBusy;
     try {
       const query = previous ? `?before=${first}` : last ? `?after=${last}` : "";
-      const response = await fetch(`/api/messages${query}`, { cache: "no-store" });
+      const response = await authenticatedFetch(`/api/messages${query}`, { cache: "no-store" });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Unable to load chat");
       const initial = first === null;

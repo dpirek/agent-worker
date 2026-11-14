@@ -1,10 +1,11 @@
+import { authenticatedFetch } from "./lib/auth.mjs";
 import { renderMarkdown } from './lib/markdown.mjs';
 
 const $ = id => document.getElementById(id);
 const prompt = $('task-prompt'), config = $('env-config');
 let taskId, timer, startedAt, polling = false;
 async function request(url, options = {}) {
-  const response = await fetch(url, { cache: 'no-store', ...options });
+  const response = await authenticatedFetch(url, { cache: 'no-store', ...options });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || `Request failed (${response.status}).`);
   return data;

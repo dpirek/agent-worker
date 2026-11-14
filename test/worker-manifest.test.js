@@ -131,7 +131,7 @@ PROVIDER_MODEL=test-model
   const port = await listening;
   const health = await (await fetch(`http://127.0.0.1:${port}/health`)).json();
   assert.equal(health.ok, true);
-  assert.match(health.orchestration, /connecting|reconnecting|registering|disconnected/);
+  assert.equal(health.orchestration, "listening");
   const status = await (await fetch(`http://127.0.0.1:${port}/api/status`)).json();
   assert.equal(status.agent.name, format === 'YAML' ? 'YAML Test Worker' : 'Env Test Worker');
   assert.equal(status.execution.workspace, await fs.realpath(path.join(directory, '.workspace')));

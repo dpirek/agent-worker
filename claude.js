@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { killProcessTree, executionEnvironment } from "./lib/process-control.js";
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -64,7 +65,7 @@ function createClaudeRunner({ env = process.env, spawnImpl = spawn, onInfo = con
       }
       const args = claudeArguments({ env, mcpConfigPath: configDirectory ? path.join(configDirectory, "mcp.json") : "" });
       const result = await new Promise((resolve, reject) => {
-        const child = spawnImpl(executable, args, { cwd: workspace, env: { ...env }, shell: false,
+        const child = spawnImpl(executable, args, { cwd: workspace, env: executionEnvironment(env), shell: false, detached: process.platform !== "win32",
           stdio: ["pipe", "pipe", "pipe"] });
         let settled = false;
         let killTimer;
@@ -76,19 +77,19 @@ function createClaudeRunner({ env = process.env, spawnImpl = spawn, onInfo = con
           callback(value);
         };
         const abort = () => {
-          child.kill("SIGTERM");
-          killTimer = setTimeout(() => child.kill("SIGKILL"), 5_000);
+          killProcessTree(child, "SIGTERM");
+          killTimer = setTimeout(() => killProcessTree(child, "SIGKILL"), 5_000);
           killTimer.unref?.();
         };
         signal?.addEventListener("abort", abort, { once: true });
         if (signal?.aborted) abort();
         child.stdout.on("data", chunk => {
           stdout += String(chunk);
-          if (Buffer.byteLength(stdout) > outputLimit && !overflow) { overflow = true; child.kill("SIGTERM"); }
+          if (Buffer.byteLength(stdout) > outputLimit && !overflow) { overflow = true; killProcessTree(child, "SIGTERM"); }
         });
         child.stderr.on("data", chunk => { stderr = (stderr + String(chunk)).slice(-32 * 1024); });
         child.once("error", error => finish(reject, error));
-        child.once("close", (code, processSignal) => finish(resolve, { code, processSignal }));
+        child.once("close", (code, processSignal) => { if (signal?.aborted && child.pid) killProcessTree(child, "SIGKILL"); finish(resolve, { code, processSignal }); });
         child.stdin.on("error", () => {});
         child.stdin.end(officeMcpServers.length
           ? `${OFFICE_MCP_INSTRUCTIONS}\nOffice HTTP origin: ${officeHttpOrigin}\n\n${String(prompt)}`
@@ -130,8 +131,6 @@ async function main({
   input = process.stdin,
   output = process.stdout,
 } = {}) {
-  if (!String(env.AI_HARNESS_OFFICE_URL || "").trim()) throw new Error("AI_HARNESS_OFFICE_URL is required.");
-  if (!String(env.AI_HARNESS_WORKER_TOKEN || "").trim()) throw new Error("AI_HARNESS_WORKER_TOKEN is required.");
   const port = Number(env.PORT || 3000);
   if (!Number.isSafeInteger(port) || port < 0 || port > 65_535) {
     throw new Error("PORT must be an integer between 0 and 65535.");

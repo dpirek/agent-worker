@@ -21,7 +21,7 @@ function stop() {
   if (stopping) return;
   stopping = true;
   monitor?.stop();
-  // Office sockets and active tasks must not keep terminal shutdown pending.
+  // Close HTTP clients and abort active execution during shutdown.
   server.close(() => process.exit(0));
   server.closeAllConnections();
   setTimeout(() => process.exit(0), 1500).unref();

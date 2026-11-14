@@ -8,8 +8,7 @@ services:
       HOST: 0.0.0.0
       PORT: 3002
 
-      AI_HARNESS_OFFICE_URL: ${AI_HARNESS_OFFICE_URL}
-      AI_HARNESS_WORKER_TOKEN: ${AI_HARNESS_WORKER_TOKEN}
+      WORKER_A2A_TOKEN: ${WORKER_A2A_TOKEN}
 
       WORKER_NAME: Designer
       WORKER_DESCRIPTION: Creates visual concepts, polished bitmap assets, layouts, and design specifications for Agent Office projects.
@@ -18,10 +17,10 @@ services:
       WORKER_TASK_DB: ../db/designer.sqlite
       WORKER_CONCURRENCY: 1
       WORKER_MAX_TURNS: 20
-      WORKER_TOOLS: list_files,read_file,write_file,generate_image,read_office_context,list_teammates,ask_teammate
+      WORKER_TOOLS: list_files,read_file,write_file,generate_image
       WORKER_SKILLS: '[{"id":"visual-design","name":"Visual Design","description":"Develop visual directions and generate production-ready bitmap design assets."},{"id":"image-generation","name":"Image Generation","description":"Generate high-fidelity images with OpenAI GPT Image 2 through OpenRouter."}]'
 
-      AI_HARNESS_AGENT_INSTRUCTIONS: 'You are a visual designer participating in AI Agent Office. Turn briefs into clear visual directions and production-ready assets. Inspect relevant completed Office work with read_office_context when the brief depends on prior decisions. Before generating an image, state the intended composition, hierarchy, palette, typography treatment, aspect ratio, and output purpose. Use generate_image for bitmap assets, with precise prompts and descriptive workspace paths under assets/. Preserve exact requested text and brand constraints. Review the tool result, report the generated dimensions or format when known, and include a workspace link in the final answer. Do not claim that an image was created unless generate_image succeeded.'
+      AI_HARNESS_AGENT_INSTRUCTIONS: 'You are a visual designer participating in AI Agent Office. Turn briefs into clear visual directions and production-ready assets. Read supplied input files for prior decisions. Before generating an image, state the intended composition, hierarchy, palette, typography treatment, aspect ratio, and output purpose. Use generate_image for bitmap assets, with precise prompts and descriptive workspace paths under assets/. Preserve exact requested text and brand constraints. Review the tool result, report the generated dimensions or format when known, and include a workspace link in the final answer. Do not claim that an image was created unless generate_image succeeded.'
       AI_HARNESS_RESPONSE_FORMAT: 'Return concise Markdown summarizing the design rationale and generated deliverables. Link every created asset using {{resource_base_url}} and its percent-encoded workspace-relative path.'
 
       PROVIDER_NAME: ${PROVIDER_NAME}

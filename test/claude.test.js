@@ -27,7 +27,6 @@ for (const mode of ['argument', 'npm', 'piped']) {
       env: claudeWorkerEnvironment({
         HOST: '127.0.0.1', PORT: '0', WORKER_TASK_DB: ':memory:',
         WORKER_WORKSPACE: workspace, CLAUDE_WORKER_NAME: 'TUI Test Claude',
-        AI_HARNESS_OFFICE_URL: 'invalid://office', AI_HARNESS_WORKER_TOKEN: 'test-token',
         ...(mode === 'npm' ? { npm_config_tui: 'true' } : {}),
       }),
       argv: mode === 'npm' ? [] : ['--tui'], input, output,
@@ -36,7 +35,7 @@ for (const mode of ['argument', 'npm', 'piped']) {
     server.emit('activity', { category: 'task', message: 'Test task started' });
     output.emit('resize');
     assert.match(written, /Local Claude agent listening on http:\/\/127\.0\.0\.1:/);
-    assert.match(written, /Office registration disabled/);
+    assert.equal(server.getWorkerStatus().orchestration.transport, "A2A 1.0");
     assert.match(written, /task \/ Test task started/);
     if (mode === 'piped') assert.doesNotMatch(written, /\x1b/);
     else {

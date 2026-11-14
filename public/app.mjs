@@ -27,9 +27,8 @@ const elements = {
 const renderer = createRenderer(elements);
 let activeTask = null;
 let submitting = false;
-let officePending = false;
-let officeEnabled = false;
 const officeButton = select("#office-toggle");
+officeButton.hidden = true;
 
 let panelResizing;
 initPanelMinimizing({ onChange: () => panelResizing?.refresh() });
@@ -49,12 +48,7 @@ async function refreshStatus() {
   try {
     const data = await fetchStatus();
     renderer.renderStatus(data);
-    officeEnabled = data.orchestration.enabled;
-    if (officePending) elements.healthText.textContent = "Updating connection…";
-    officeButton.setAttribute("aria-busy", String(officePending));
-    officeButton.disabled = officePending || !data.orchestration.configured;
-    officeButton.title = !data.orchestration.configured ? "Set AI_HARNESS_OFFICE_URL to connect" : officeEnabled ? "Disconnect from Office and stop active Office tasks" : "Connect to Office";
-    officeButton.setAttribute("aria-label", `${elements.healthText.textContent}. ${officeButton.title}`);
+
     void chat.refresh();
   } catch (error) {
     renderer.renderOffline(error);
@@ -67,7 +61,7 @@ async function watchTask(taskId) {
     const { task } = await fetchTask(taskId);
     elements.runState.textContent = task.state;
     await refreshStatus();
-    if (task.state === "completed" || task.state === "failed") {
+    if (["completed", "failed", "canceled", "rejected", "input_required", "auth_required"].includes(task.state)) {
       const text = task.result?.message?.parts?.[0]?.text || task.error || "Task ended without output.";
       renderer.addMessage("agent", text, task.state === "failed" ? "error" : "");
       activeTask = null;
@@ -100,23 +94,6 @@ elements.form.addEventListener("submit", async (event) => {
   } finally {
     submitting = false;
   }
-});
-
-officeButton.addEventListener("click", async () => {
-  if (officePending) return;
-  officePending = true;
-  officeButton.disabled = true;
-  elements.healthText.textContent = "Updating connection…";
-  officeButton.setAttribute("aria-busy", "true");
-  try {
-    const response = await fetch("/api/office/connection", {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: officeEnabled ? "disconnect" : "connect" }),
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || "Unable to change Office connection.");
-  } catch (error) { renderer.addMessage("system", error.message, "error"); }
-  finally { officePending = false; await refreshStatus(); }
 });
 
 elements.prompt.addEventListener("input", resizePrompt);
