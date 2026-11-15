@@ -22,9 +22,9 @@ function stop() {
   stopping = true;
   monitor?.stop();
   // Office sockets and active tasks must not keep terminal shutdown pending.
-  server.close(() => process.exit(0));
+  server.close(async () => { await server.shutdownWorker?.(); process.exit(0); });
   server.closeAllConnections();
-  setTimeout(() => process.exit(0), 1500).unref();
+  setTimeout(() => process.exit(0), 12_000).unref();
 }
 process.once('SIGINT', stop);
 process.once('SIGTERM', stop);

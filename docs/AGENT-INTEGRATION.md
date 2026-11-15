@@ -1,105 +1,50 @@
-# AI Agent Office worker integration
+# Agent Office integration
 
-This worker implements the AI Agent Office WebSocket worker contract. The worker initiates and owns
-one persistent connection to `ws://OFFICE_HOST:OFFICE_PORT/ws/workers` and uses `wss://` across
-untrusted networks. HTTP task submission and completion callbacks are not supported.
+The default integration is **Office WebSocket v2.0**, implemented from [websocket-v2-integration.md](websocket-v2-integration.md). This is an Office protocol inspired by A2A, not an official A2A binding. The harness, Codex, and Claude adapters share its durable execution and recovery implementation.
 
-## Configuration
+## Configuration and cutover
 
-| Variable | Purpose |
-| --- | --- |
-| `AI_HARNESS_OFFICE_URL` | Office `ws://` or `wss://` URL. A bare origin gets `/ws/workers`. |
-| `AI_HARNESS_WORKER_TOKEN` | Shared office registration credential. Required when an office URL is configured. |
-| `AI_HARNESS_OFFICE_TLS_REJECT_UNAUTHORIZED` | Set to `false` only for development with an invalid/self-signed `wss://` certificate. Defaults to `true` and logs a warning when disabled. |
-| `WORKER_NAME` | Stable registry identity matching `^[A-Za-z0-9][A-Za-z0-9 _-]{0,99}$`. |
-| `WORKER_DESCRIPTION` | Optional discovery description. |
-| `WORKER_PUBLIC_URL` | Credential-free public HTTP(S) base used for the registered worker identity and individual workspace links. |
-| `AI_HARNESS_OFFICE_UPLOAD_WORKSPACE` | Office-managed workspace receiving ZIP uploads. Defaults to `.`. |
-| `WORKER_UPLOAD_TIMEOUT_MS` | Completed ZIP upload timeout in milliseconds. Defaults to `120000`. |
-| `WORKER_RECONNECT_MIN_MS` | Initial reconnect delay; default `1000`. |
-| `WORKER_RECONNECT_MAX_MS` | Maximum reconnect delay; default `30000`. |
-| `WORKER_HEARTBEAT_MS` | Application heartbeat interval; default `30000`. |
-| `WORKER_DIRECT_MESSAGE_CONCURRENCY` | Concurrent direct-question responses; default `2`. |
+1. Drain or stop existing v1 assignments before upgrading the same worker identity.
+2. Generate the shared token in Office under **Add member → WebSocket agent**.
+3. Set `AI_HARNESS_OFFICE_URL`, `AI_HARNESS_WORKER_TOKEN`, and a stable, unique `WORKER_NAME` (or the adapter's `CODEX_WORKER_NAME` / `CLAUDE_WORKER_NAME`). Set `WORKER_PROTOCOL_VERSION=2.0`, which is also the default.
+4. Keep `WORKER_TASK_DB` and `WORKER_WORKSPACE` persistent and private. Every process needs its own database and workspace root. The worker generates its resume token before registration and stores it in the database under the Office endpoint and worker name. Neither token is logged or exposed through the console.
+5. Start the chosen worker. The outbound socket is enough for Office; no public worker HTTP endpoint is needed. Use `wss://` outside trusted local networks.
 
-These values can be loaded directly from `.env` with `npm start`, or composed through
-`agent-worker.yaml` and launched with `npx agent-worker --config agent-worker.yaml`. YAML services
-support Docker-style `env_file`, `environment`, variable interpolation, and `--service` selection
-for manifests containing multiple worker instances.
+`WORKER_PROTOCOL_VERSION=1.0` explicitly selects the legacy implementation. Do not downgrade a registered v2 identity. Standard A2A agents use Office's separate Agent Card integration; this worker's legacy discovery route is not a standard A2A interface.
 
-Workers with `read_office_context` enabled can read the Office's durable completed-task summaries,
-retrieve a task's full result by Office task ID, message ID, or worker task ID, and review recent
-Office chat. Simple questions addressed to a worker arrive as `direct_message` envelopes and return
-as correlated `direct_message_response` messages. Assignments continue to use tasks and
-`task_update` messages.
+The local console continues using its existing local HTTP APIs; it does not ask for the Office shared token or introduce an inbound A2A token. Bind it to loopback (`HOST=127.0.0.1`, as in the examples) unless separately protecting remote console access.
 
-Workers with `list_teammates` and `ask_teammate` enabled can discover other connected workers by
-their registered capabilities and request expert help as a model tool call. This requires the
-Office-side discovery authorization, delegation API, correlation, and loop protection specified in
-[`OFFICE-COLLABORATION.md`](OFFICE-COLLABORATION.md).
+## Lifecycle and reliability
 
-## Lifecycle
+Office supplies task, context, and message IDs. The worker commits commands before starting execution and deduplicates repeated task/continuation messages. Direct questions use the same task pipeline with `direct: true`; they do not use v1 direct-message responses. Workspaces remain separate per task even when tasks share a context.
 
-Immediately after the socket opens, the worker sends a `register` envelope containing the shared
-credential and worker identity, capabilities, and model metadata. The registered URL is the
-credential-free WS(S) form of `WORKER_PUBLIC_URL` with `/agent` appended.
+Status/artifact events use lowercase v2 states, increasing sequence numbers and unique event IDs. Exact event frames are stored before transmission and retried every `WORKER_EVENT_RETRY_MS` (default 2000). Only the oldest unacknowledged sequenced event is transmitted. A sequence gap blocks ordinary delivery and requests `task_sync`.
 
-The worker becomes assignable after receiving `registered`. It accepts `task` messages only after
-that point. Each assignment's `taskId` is used as the execution identity and its
-`message.messageId` is copied to every update's `inReplyTo`.
+Socket loss does not cancel execution. On reconnect, existing work waits for Office's `task_get` and returns an authoritative snapshot. Ordinary events resume only after the matching snapshot acknowledgment. Snapshots retain all inline artifacts, even when empty. Every new `task_get` discards old upload credentials/IDs and reuploads the retained ZIP using the fresh assignment credential. Duplicate snapshot requests reuse their saved response. Import rejection is recorded in console task details; repeated snapshot import failures wait for fresh reconciliation instead of looping uploads indefinitely.
 
-The worker sends a `working` update as execution starts. Successful execution uploads the workspace
-ZIP as raw bytes to the assignment's `artifactUpload.url`, replacing the `name` query
-parameter with the ZIP filename. The request uses `Authorization: Bearer <artifactUpload.token>`
-and `Content-Type: application/octet-stream`. Exactly one `completed` update follows,
-with `uploadedArtifactIds: [<returned artifactId>]` and no download-URL artifacts.
-Invalid credentials, upload failures, and malformed responses fail the task without
-falling back to another upload endpoint. Assignments without `artifactUpload` use the
-legacy `/api/workspace-upload` path and an `artifacts` array.
+Task state, received command IDs, event sequence, exact outbox frames, cancellation requests, snapshot responses, inline artifacts and resume identities are durable SQLite records. Records and ZIPs are retained indefinitely; back up the database and workspace together. Worker restart does not replay running tools: unfinished execution becomes explicitly failed, while interrupted tasks and retained final outputs remain recoverable. A finished run awaiting delivery can complete through a later snapshot. Office timeouts are not cancellation requests.
 
-Failed execution ends with exactly one `failed` update containing `error.message` and explanatory
-Markdown. Failed updates never include artifacts.
+## Continuation and cancellation
 
-The upload request sends the ZIP bytes as `application/zip`, authenticates with
-`Authorization: Bearer AI_HARNESS_WORKER_TOKEN`, and includes the worker, task, and message
-identifiers in `X-Agent-Name`, `X-Office-Task-Id`, and `X-Office-Message-Id`. The upload target is
-derived from the Office WebSocket origin, or from `AI_HARNESS_OFFICE_HTTP_URL` when configured.
+A runner can return `{ state: 'input_required', text: 'Which variant?' }` or `auth_required`. A `task_continue` resumes the original task/workspace and preserves its sequence. CLI text is not interpreted as a protocol pause automatically; the CLI adapters normally finish each invocation with `completed`.
 
-## Direct questions
+Cancellation requests are persisted and deduplicated. The worker signals the model, tools, CLI process group (POSIX), and pending upload; it reports `cancelled` only after execution stops. If execution remains active beyond `WORKER_CANCEL_TIMEOUT_MS` (default 10000), it sends a durable `NOT_CANCELABLE` response and later reports the actual stopped outcome. Completion that already won the race remains completed. Windows falls back to terminating the CLI parent. Cancellation cannot undo prior external side effects.
 
-After registration, the worker also accepts `direct_message` on the task socket. It extracts the
-incoming text, runs the agent outside the socket callback, and sends exactly one response with
-`inReplyTo` equal to the incoming `message.messageId`. The response contains non-empty plain text and
-does not contain `taskId`, status, or artifacts. Direct questions use a separate execution queue and
-temporary workspace; they do not create task-history records or publish deliverables. The worker
-accepts the Office's final `direct_message_ack` and remains connected for more work.
+## Inputs, MCP, and outputs
 
-## Stopping work by message
+V2 inline parts contain `text` or `data`, with optional `mediaType` and plain `filename`. Binary A2A `raw`/`url` parts and v1 `kind`/`mimeType` parts are rejected. Inputs are instructions/context; use assignment-scoped Office MCP tools to fetch project files. No project filesystem is shared with Office.
 
-The worker intercepts these commands before invoking the model:
+The built-in harness and both CLI adapters receive task-scoped MCP access when supplied. A private loopback relay forwards MCP calls with the latest validated Office credential, allowing credentials from `task_get` to take effect without restarting running tools. Shared registration and resume credentials are excluded from subprocess environments. CLI runtime permissions still apply: task directories are not OS isolation boundaries.
 
-- `stop current task` when exactly one task is active;
-- `stop task TASK_ID` (a message ID is also accepted);
-- `stop all tasks`.
+A runner may return text, or `{ state, text, parts, artifacts }`. `parts` allows structured JSON replies. Optional runner callbacks `onProgress(text)` and `onArtifact(artifact, { append })` generate durable v2 status/artifact events. Artifacts use stable IDs. All inline output is validated against advertised `text/*` and `application/json` modes.
 
-`cancel` and `abort` are aliases for `stop`, and conversational forms such as “can you stop the
-current task?” are accepted. Commands work as direct messages or task assignments. If `current` is
-ambiguous, the worker returns the active task IDs instead of guessing. Each stopped task sends one
-final `failed` update with `error.code` set to `TASK_STOPPED`, aborts active model requests and
-cooperative built-in tools, and suppresses late results and deliverables.
+Workspace files are packaged in a ZIP without a wrapper directory, uploaded through the latest task-scoped `artifactUpload` configuration, and referenced by `uploadedArtifactIds`. Hidden files, `node_modules`, and symlinks are excluded in v2. No connectivity-test file is uploaded by v2 registration. Output is bounded to 100 MiB combined delivery and 5,000 ZIP entries. Inline limits follow the negotiated maximums: 2 MiB per frame, 256 KiB/100 parts per array, and 1 MiB/100 artifacts per collection. Final results are not reported as delivered when uploads fail.
 
-## Connection behavior
+## Verification
 
-- JSON text messages are limited to 2 MiB; binary application messages are rejected.
-- `{ "type": "ping" }` heartbeats are sent while connected; office `pong` replies are accepted.
-- `task_update_ack` confirms office acceptance but does not stop worker execution.
-- `direct_message_ack` confirms delivery of a direct answer.
-- Task execution is placed on the worker queue outside the socket message callback.
-- Closing a connection marks every unfinished task assigned to that connection failed locally.
-- Reconnection uses exponential backoff and creates a fresh registration. Old tasks are never resumed.
-- Close code `4001` means a newer socket replaced this worker, so the replaced client does not fight
-  the new connection by reconnecting.
-- Close codes `4000` and `4002` are logged and retried after backoff so corrected office state can be
-  picked up without restarting the worker.
+```sh
+npm test
+node --test test/office-v2.test.js test/office-connection.test.js test/worker.test.js test/codex.test.js test/claude.test.js
+```
 
-The office token is never emitted by `/api/status`; only the connection endpoint and state appear
-there.
+The v1 suite explicitly selects `1.0` and remains a compatibility check. V2 fixtures exercise persistence, deduplication, event retries, pause/resume, confirmed/rejected cancellation, disconnect recovery, snapshots, upload reset, and credential refresh. Complete the guide's acceptance checklist against an actual Office deployment before cutover; unit fixtures do not validate a remote deployment or model account.

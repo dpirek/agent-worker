@@ -44,8 +44,8 @@ test("parses the research assistant example", async () => {
 test("parses the designer example", async () => {
   const manifest = parseYaml(await fs.readFile(new URL("../examples/designer.yaml", import.meta.url), "utf8"));
   const environment = manifest.services.designer.environment;
-  assert.equal(environment.PROVIDER_NAME, "openrouter");
-  assert.match(environment.OPENROUTER_IMAGE_MODEL, /^openai\/.*image/i);
+  assert.equal(environment.PROVIDER_NAME, "${PROVIDER_NAME}");
+  assert.equal(environment.OPENROUTER_IMAGE_MODEL, "${OPENROUTER_IMAGE_MODEL}");
   assert.match(environment.WORKER_TOOLS, /generate_image/);
   assert.match(environment.WORKER_SKILLS, /visual-design/);
 });
@@ -53,7 +53,7 @@ test("parses the designer example", async () => {
 test("parses the developer example", async () => {
   const manifest = parseYaml(await fs.readFile(new URL("../examples/developer.yaml", import.meta.url), "utf8"));
   const environment = manifest.services.developer.environment;
-  assert.equal(environment.PROVIDER_NAME, "openrouter");
+  assert.equal(environment.PROVIDER_NAME, "${PROVIDER_NAME}");
   assert.equal(typeof environment.PROVIDER_MODEL, "string");
   assert.match(environment.WORKER_TOOLS, /run_command/);
   assert.match(environment.AI_HARNESS_AGENT_INSTRUCTIONS, /developer/i);

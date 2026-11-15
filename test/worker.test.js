@@ -256,6 +256,7 @@ async function listeningServer(options) {
     })),
     env: {
       ...options?.env,
+      WORKER_PROTOCOL_VERSION: "1.0",
       WORKER_WORKSPACE: options?.env?.WORKER_WORKSPACE || temporaryWorkspace,
       WORKER_TASK_DB: options?.env?.WORKER_TASK_DB || ":memory:",
     },

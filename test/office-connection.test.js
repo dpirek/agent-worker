@@ -237,3 +237,39 @@ test("formats nested WebSocket error causes", () => {
     "connection failed: getaddrinfo ENOTFOUND; code=ENOTFOUND; hostname=office.example",
   );
 });
+
+test('v2 registration validates version/features and routes recovery frames without v1 dispatch', () => {
+  const frames = [];
+  let registered = false;
+  const resumeToken = 'a'.repeat(43);
+  const connection = createOfficeConnection({ url: 'ws://office.example', token: 'shared', resumeToken,
+    protocolVersion: '2.0', worker: { name: 'V2' }, WebSocketImpl: FakeWebSocket,
+    onInfo: () => {}, onRegistered() { registered = true; }, onFrame: frame => frames.push(frame) });
+  connection.start(); const socket = FakeWebSocket.instances.at(-1); socket.open();
+  assert.equal(socket.sent[0].protocolVersion, '2.0');
+  assert.equal(socket.sent[0].credentials.resumeToken, resumeToken);
+  socket.emit('message', { data: JSON.stringify({ type: 'registered', connectionId: 'v2', protocolVersion: '2.0', resumeToken,
+    features: ['recovery', 'continuation', 'confirmedCancellation', 'contexts', 'deduplication'] }) });
+  assert.equal(registered, true);
+  for (const type of ['task', 'task_continue', 'task_get', 'task_cancel', 'task_snapshot_ack', 'error']) {
+    socket.emit('message', { data: JSON.stringify({ type }) });
+  }
+  assert.equal(frames.length, 6);
+  connection.send({ type: 'task_sync' }); assert.equal(socket.sent.at(-1).type, 'task_sync');
+  connection.stop();
+  socket.emit('message', { data: '{"type":"task"}' }); assert.equal(frames.length, 6);
+});
+
+test('v2 refuses a silent downgrade or missing features before any execution', () => {
+  for (const payload of [{ protocolVersion: '1.0' }, { protocolVersion: '2.0', features: [] }]) {
+    let executed = false;
+    const connection = createOfficeConnection({ url: 'ws://office.example', token: 'shared', resumeToken: 'b'.repeat(43),
+      protocolVersion: '2.0', worker: { name: 'V2' }, WebSocketImpl: FakeWebSocket,
+      onInfo: () => {}, onFrame() { executed = true; } });
+    connection.start(); const socket = FakeWebSocket.instances.at(-1); socket.open();
+    socket.emit('message', { data: JSON.stringify({ type: 'registered', connectionId: 'v2', ...payload }) });
+    socket.emit('message', { data: '{"type":"task"}' });
+    assert.equal(executed, false); assert.equal(socket.readyState, 3);
+    connection.stop();
+  }
+});

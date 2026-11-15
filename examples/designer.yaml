@@ -5,7 +5,8 @@ services:
     env_file:
       - ../.env
     environment:
-      HOST: 0.0.0.0
+      HOST: 127.0.0.1
+      WORKER_PROTOCOL_VERSION: "2.0"
       PORT: 3002
 
       AI_HARNESS_OFFICE_URL: ${AI_HARNESS_OFFICE_URL}

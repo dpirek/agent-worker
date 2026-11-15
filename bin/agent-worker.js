@@ -70,9 +70,9 @@ async function main(argv = process.argv.slice(2)) {
     if (stopping) return;
     stopping = true;
     monitor?.stop();
-    server.close(() => process.exit(0));
+    server.close(async () => { await server.shutdownWorker?.(); process.exit(0); });
     server.closeAllConnections();
-    setTimeout(() => process.exit(0), 1500).unref();
+    setTimeout(() => process.exit(0), 12_000).unref();
   };
   const restoreTerminal = () => monitor?.stop();
   const activity = event => monitor?.log(`${event.category || 'agent'} / ${event.message || ''}`);

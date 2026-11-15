@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { killProcessTree, executionEnvironment } from "./lib/process-control.js";
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -90,7 +91,7 @@ function createCodexRunner({
     const outputDirectory = await fsp.mkdtemp(path.join(os.tmpdir(), "agent-worker-codex-"));
     const outputPath = path.join(outputDirectory, "last-message.md");
     const args = codexArguments({ env, workspace, outputPath });
-    const taskEnv = { ...env };
+    const taskEnv = executionEnvironment(env);
     const secrets = [];
     officeMcpServers.forEach((server, index) => {
       const variable = `AGENT_WORKER_TASK_MCP_${index}`;
@@ -109,25 +110,29 @@ function createCodexRunner({
           cwd: workspace,
           env: taskEnv,
           shell: false,
+          detached: process.platform !== "win32",
           stdio: ["pipe", "pipe", "pipe"],
         });
         let settled = false;
+        let killTimer;
         const finish = (callback, value) => {
           if (settled) return;
           settled = true;
+          clearTimeout(killTimer);
           signal?.removeEventListener("abort", abort);
           callback(value);
         };
         const abort = () => {
-          child.kill("SIGTERM");
-          const timer = setTimeout(() => child.kill("SIGKILL"), 5_000);
-          timer.unref?.();
+          killProcessTree(child, "SIGTERM");
+          killTimer = setTimeout(() => killProcessTree(child, "SIGKILL"), 5_000);
+          killTimer.unref?.();
         };
         signal?.addEventListener("abort", abort, { once: true });
+        if (signal?.aborted) abort();
         child.stdout.on("data", (chunk) => { stdout = appendBounded(stdout, chunk, diagnosticLimit); });
         child.stderr.on("data", (chunk) => { stderr = appendBounded(stderr, chunk, diagnosticLimit); });
         child.once("error", (error) => finish(reject, error));
-        child.once("close", (code, processSignal) => finish(resolve, { code, processSignal }));
+        child.once("close", (code, processSignal) => { if (signal?.aborted && child.pid) killProcessTree(child, "SIGKILL"); finish(resolve, { code, processSignal }); });
         child.stdin.on("error", () => {});
         child.stdin.end(officeMcpServers.length
           ? `${OFFICE_MCP_INSTRUCTIONS}\nOffice HTTP origin: ${officeHttpOrigin}\n\n${String(prompt)}`
@@ -221,9 +226,9 @@ async function main({
     if (stopping) return;
     stopping = true;
     monitor?.stop();
-    server.close(() => process.exit(0));
+    server.close(async () => { await server.shutdownWorker?.(); process.exit(0); });
     server.closeAllConnections();
-    setTimeout(() => process.exit(0), 1500).unref();
+    setTimeout(() => process.exit(0), 12_000).unref();
   };
   const restoreTerminal = () => monitor?.stop();
   const activity = event => monitor?.log(`${event.category || 'agent'} / ${event.message || ''}`);
