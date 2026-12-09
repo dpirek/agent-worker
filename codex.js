@@ -12,6 +12,7 @@ import { parseEnv } from "node:util";
 import { createWorkerServer, ensureWorkerWorkspace } from "./lib/worker.js";
 import { OFFICE_MCP_INSTRUCTIONS } from "./lib/office-mcp.js";
 import { createTerminalMonitor, tuiRequested } from "./lib/tui.js";
+import { repositoryRunner } from './lib/repository-worker.js';
 
 const SANDBOX_MODES = new Set(["read-only", "workspace-write", "danger-full-access"]);
 const DEFAULT_MAX_DIAGNOSTIC_BYTES = 32 * 1024;
@@ -210,7 +211,13 @@ async function main({
       if (startupLogs.length > 200) startupLogs.shift();
     } else console.error(message);
   };
-  const server = createWorkerServer({ env, runTask: createCodexRunner({ env, onInfo }), onInfo });
+  const codexRunner = createCodexRunner({ env, onInfo });
+  const runTask = env.CODEX_REPOSITORY ? repositoryRunner(codexRunner, env.CODEX_REPOSITORY) : codexRunner;
+  const server = createWorkerServer({ env, runTask, onInfo });
+  if (runTask.drain) {
+    const shutdown = server.shutdownWorker;
+    server.shutdownWorker = async () => { await shutdown(); await runTask.drain(); };
+  }
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(port, host, resolve);
@@ -219,7 +226,7 @@ async function main({
   const listeningPort = typeof address === "object" && address ? address.port : port;
   const displayHost = ['0.0.0.0', '::'].includes(host) ? 'localhost' : host.includes(':') ? `[${host}]` : host;
   const url = `http://${displayHost}:${listeningPort}`;
-  const message = `Local Codex agent listening on ${url}`;
+  const message = `Local Codex agent listening on ${url}${env.CODEX_REPOSITORY ? `\nRepository: ${env.CODEX_REPOSITORY}` : ''}`;
 
   let stopping = false;
   const stop = () => {

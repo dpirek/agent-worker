@@ -4,6 +4,7 @@
   "description": "Durable WebSocket v2 coding worker for AI Agent Office",
   "main": "server.js",
   "bin": {
+    "kojomiki": "bin/kojomiki.js",
     "agent-worker": "bin/agent-worker.js"
   },
   "scripts": {

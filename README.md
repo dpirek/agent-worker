@@ -1,5 +1,46 @@
 # Agent Worker
 
+## Run Codex in an existing repository
+
+Install the command globally from this project:
+
+```bash
+cd /path/to/agent-worker
+npm install -g .
+```
+
+If the system npm prefix requires administrator access, use
+`npm install -g . --prefix "$HOME/.local"` and ensure `~/.local/bin` is on your PATH.
+
+Then launch it from any Git checkout (including a subfolder):
+
+```bash
+cd /path/to/my-app
+kojomiki --key YOUR_WORKER_TOKEN
+# Optional terminal dashboard:
+kojomiki --key YOUR_WORKER_TOKEN --tui
+```
+
+Codex is the default worker; the explicit `--codex` flag is optional.
+Requires Git, Node 22.5+, and a locally installed, authenticated `codex` CLI.
+HTTP(S) Office URLs are converted to WS(S); a bare origin uses `/ws/workers`.
+Office defaults to `https://office.kojomiki.com/`. Override it with `--office URL`
+or `AI_HARNESS_OFFICE_URL` (the flag takes precedence). You can omit `--key`
+when `AI_HARNESS_WORKER_TOKEN` is exported. Environment credentials keep the key out of
+shell history. This launcher does not load the application's `.env` file.
+
+Codex edits the existing checkout directly. Requests share a serial execution queue;
+local changes are preserved without automatic commits, stashes, or branch switches.
+Task history, response ZIPs, and an initial Git status snapshot live under
+`~/.local/share/agent-worker/<repository-id>/`. Only task responses are automatically
+archived and served, not repository files. The local console binds to loopback on an
+available port by default; `HOST` and `PORT` can override it.
+
+One worker can own a checkout at a time. Normal shutdown releases its lock. After a
+forced kill or crash, inspect the PID in the reported `worker.lock` file and remove
+that file only after confirming the old process has stopped. Existing
+`npm run start:codex` isolated-workspace behavior remains available.
+
 ![Agent Worker Console](screenshots/console-redesign.png)
 
 An asynchronous coding worker for AI Agent Office. By default it initiates an outbound

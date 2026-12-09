@@ -9,8 +9,9 @@ import { createOfficeV2 } from '../lib/office-v2.js';
 import { createTaskStore } from '../lib/task-store.js';
 import { ensureWorkerWorkspace } from '../lib/worker.js';
 import { execFileAsync } from '../lib/tools/shared.js';
+import { repositoryRunner } from '../lib/repository-worker.js';
 
-for (const adapter of ['codex', 'claude']) test(`${adapter} completes v2 work through the shared durable manager`, async t => {
+for (const adapter of ['codex', 'claude', 'codex-repository']) test(`${adapter} completes v2 work through the shared durable manager`, async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'v2-cli-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const executable = path.join(root, 'cli.mjs');
@@ -27,15 +28,25 @@ else process.stdout.write(JSON.stringify({ result: 'CLI finished' }));
 `, { mode: 0o700 });
   const env = { ...process.env, WORKER_WORKSPACE: path.join(root, 'work'), WORKER_TASK_DB: ':memory:',
     AI_HARNESS_OFFICE_URL: 'ws://office.example', AI_HARNESS_WORKER_TOKEN: 'shared-secret',
-    CODEX_EXECUTABLE: executable, CLAUDE_EXECUTABLE: executable };
-  const runner = adapter === 'codex' ? createCodexRunner({ env }) : createClaudeRunner({ env });
+    CODEX_SANDBOX: 'workspace-write', CODEX_EXECUTABLE: executable, CLAUDE_EXECUTABLE: executable };
+  const repository = path.join(root, 'checkout');
+  await fs.mkdir(repository);
+  await fs.writeFile(path.join(repository, 'private.txt'), 'must not be uploaded');
+  const runner = adapter === 'codex-repository' ? repositoryRunner(createCodexRunner({ env }), repository)
+    : adapter === 'codex' ? createCodexRunner({ env }) : createClaudeRunner({ env });
   const store = createTaskStore({ env });
   let hooks;
   const sent = [];
   const manager = createOfficeV2({ env, store, worker: { name: adapter, capabilities: {} }, runner, ensureWorkspace: ensureWorkerWorkspace,
     uploadWorkspace: async ({ archivePath, artifactUpload }) => {
       assert.equal(artifactUpload.token, 'task-secret');
-      assert.ok((await fs.readFile(archivePath)).includes(Buffer.from('result.txt')));
+      const archive = await fs.readFile(archivePath);
+      assert.ok(archive.includes(Buffer.from(adapter === 'codex-repository' ? 'output.md' : 'result.txt')));
+      if (adapter === 'codex-repository') {
+        assert.ok(!archive.includes(Buffer.from('private.txt')));
+        assert.ok(!archive.includes(Buffer.from('result.txt')));
+        assert.equal(await fs.readFile(path.join(repository, 'result.txt'), 'utf8'), 'created');
+      }
       return { artifactId: 'artifact-result' };
     }, connectionFactory(options) { hooks = options; return { start() { options.onRegistered({ protocolVersion: '2.0' }); }, stop() {}, getStatus() {},
       send(frame) { sent.push(frame); queueMicrotask(() => options.onFrame({ type: `${frame.type}_ack`, taskId: frame.taskId, sequence: frame.sequence, eventId: frame.eventId })); } }; } });
